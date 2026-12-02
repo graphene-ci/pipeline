@@ -189,6 +189,10 @@ func serve[P, R any](pipelineId id.PipelineId, fn func(Context, P) (R, error), o
 	if err != nil {
 		return fmt.Errorf("tracing interceptor: %w", err)
 	}
+	// A record this process starts — an agent, a container, a volume —
+	// continues the trace of the activity that declares it. Only starts
+	// are traced: the describe polls and the signals are not.
+	copts.Interceptors = []interceptor.ClientInterceptor{obs.TraceStarts(tracing)}
 
 	c, err := client.Dial(copts)
 	if err != nil {

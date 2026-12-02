@@ -109,6 +109,28 @@ type MachineFacts struct {
 	// KernelRelease is the running kernel ("6.8.0-45-generic"): what
 	// decides kernel features, which the distribution version does not.
 	KernelRelease string `json:"kernelRelease,omitempty"`
+	// CPU is the processor identity: what separates two hosts with the
+	// same core count but different silicon.
+	CPU *CPU `json:"cpu,omitempty"`
+	// SystemVendor is who presents the machine — the DMI system vendor:
+	// the hypervisor on a VM, the hardware maker on bare metal.
+	SystemVendor string `json:"systemVendor,omitempty"`
+	// Virtualized is set when the CPU reports the "hypervisor" flag.
+	Virtualized bool `json:"virtualized,omitempty"`
+}
+
+// CPU is the processor identity of a machine. A hardware key, stable
+// across reboots; the frequencies scale and are no part of a key.
+type CPU struct {
+	ModelName string `json:"modelName,omitempty"`
+	VendorId  string `json:"vendorId,omitempty"`
+	// Sockets, CoresPerSocket and ThreadsPerCore are the topology.
+	Sockets        uint32 `json:"sockets,omitempty"`
+	CoresPerSocket uint32 `json:"coresPerSocket,omitempty"`
+	ThreadsPerCore uint32 `json:"threadsPerCore,omitempty"`
+	BaseMhz        uint32 `json:"baseMhz,omitempty"`
+	MaxMhz         uint32 `json:"maxMhz,omitempty"`
+	NumaNodes      uint32 `json:"numaNodes,omitempty"`
 }
 
 // Disk is one physical block device of the machine.

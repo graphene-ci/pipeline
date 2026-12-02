@@ -86,6 +86,14 @@ activities требуют явных подмен; инфраструктура 
 go test -race ./pkg/pipelinetest/...
 ```
 
+Перенос трассы в стартованный workflow проверяется на настоящем Temporal —
+только по явному включению, бинарник CLI Temporal задаётся переменной:
+
+```bash
+GRAPHENE_TEMPORAL_IT=1 TEMPORAL_CLI=/path/to/temporal \
+  go test -run TestTraceStartsOnTemporal ./pkg/obs/
+```
+
 ## Release
 
 A pushed semver tag (`vX.Y.Z`) is the release — the Go module proxy serves it,
