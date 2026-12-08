@@ -63,6 +63,19 @@ The binary then offers `plan` (local, no server), `push` and `run`.
 | `pkg/id`, `pkg/ref`, `pkg/wire` | identifiers, references and wire conventions |
 | `pkg/flow/*` | durable system-resource definitions |
 
+## Позиция исходника в трассе
+
+`activity.WithSourcePosition(activity.SourcePosition{File: "bench/main.star", Line: 42, Column: 1})`
+помечает существующий `RunActivity`-спан каждого исполнения вызова, включая
+ретраи. Ключи: `code.file.path` (строка), `code.line.number` и
+`code.column.number` (целые). Опция не добавляет спанов и не помечает `ensure`.
+Без опции этих атрибутов нет.
+
+Путь должен быть нормализованным и относительным к корню исходников, с `/` и
+длиной до 1024 байт. Строка и столбец считаются с 1. Неверная позиция отклоняет
+вызов до отправки. Через заголовок Temporal сохраняется только позиция; она
+попадает в историю workflow и телеметрию, поэтому путь не должен содержать секреты.
+
 ## Build and check
 
 ```bash

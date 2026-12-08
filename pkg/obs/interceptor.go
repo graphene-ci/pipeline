@@ -68,6 +68,7 @@ func (a *activityInbound) ExecuteActivity(ctx context.Context, in *interceptor.E
 	// carry the subject, or a record's Trace dimension cannot find it.
 	if span := trace.SpanFromContext(ctx); span.SpanContext().IsValid() {
 		span.SetAttributes(Str(AttrEntity, Entity(ctx)))
+		markActivitySource(ctx, span)
 	}
 	contour := Str("contour", a.contour)
 	if info.Attempt > 1 {

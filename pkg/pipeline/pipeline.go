@@ -17,6 +17,7 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
+	"github.com/graphene-ci/pipeline/internal/activitysource"
 	"github.com/graphene-ci/pipeline/pkg/id"
 	"github.com/graphene-ci/pipeline/pkg/ref"
 	"github.com/graphene-ci/pipeline/pkg/wire"
@@ -106,7 +107,7 @@ func DispatchOnAgent(ctx Context, agentId id.AgentId, actOpts workflow.ActivityO
 	fut, set := workflow.NewFuture(ctx)
 	workflow.Go(ctx, func(gctx workflow.Context) {
 		req := wire.EnsureContainerRequest{AgentId: agentId, RunId: ctx.RunId(), Image: image}
-		if err := workflow.ExecuteActivity(ensureCtx(gctx), wire.EnsureContainerActivity, req).Get(gctx, nil); err != nil {
+		if err := workflow.ExecuteActivity(ensureCtx(activitysource.WithPosition(gctx, activitysource.Position{})), wire.EnsureContainerActivity, req).Get(gctx, nil); err != nil {
 			set.SetError(err)
 			return
 		}

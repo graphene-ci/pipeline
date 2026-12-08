@@ -17,6 +17,7 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
+	"github.com/graphene-ci/pipeline/internal/activitysource"
 	"github.com/graphene-ci/pipeline/pkg/pipeline"
 )
 
@@ -75,6 +76,17 @@ type options struct {
 	timeout     time.Duration
 	heartbeat   time.Duration
 	maxAttempts int
+	source      activitysource.Position
+	hasSource   bool
+}
+
+// SourcePosition locates a call in the pipeline source tree.
+type SourcePosition = activitysource.Position
+
+// WithSourcePosition adds the source location to the activity span on every
+// attempt. An invalid location refuses the call before it is dispatched.
+func WithSourcePosition(position SourcePosition) Option {
+	return func(o *options) { o.source, o.hasSource = position, true }
 }
 
 // WithGuarantee sets the execution guarantee.
@@ -150,6 +162,14 @@ func dispatch[Res any](ctx pipeline.Context, target Target, call Call[Res], opts
 	o := options{timeout: 10 * time.Minute, heartbeat: 30 * time.Second}
 	for _, opt := range opts {
 		opt(&o)
+	}
+	if o.hasSource {
+		if !o.source.Valid() {
+			f, set := workflow.NewFuture(ctx)
+			set.SetError(errors.New("invalid activity source position: expected a relative source path and positive line and column"))
+			return f
+		}
+		ctx.Context = activitysource.WithPosition(ctx.Context, o.source)
 	}
 	actOpts := workflow.ActivityOptions{
 		StartToCloseTimeout: o.timeout,
