@@ -16,8 +16,10 @@ import (
 // workflow ends — return, error, cancellation — the server's cleanup
 // activity runs, deleting everything the run owns and stopping its
 // machine containers. This is the "teardown is guaranteed on every
-// outcome" invariant for the exit paths the worker survives to see; a
-// worker lost forever is the server watcher's job (not built yet).
+// outcome" invariant for the exit paths the worker survives to see. A
+// run that dies without it — a worker lost, Temporal ending the run at
+// its history limit — is the server's to finish: it finds the records of
+// a run that is over and tears them down.
 type cleanupInterceptor struct {
 	interceptor.WorkerInterceptorBase
 }
