@@ -288,6 +288,7 @@ type runState[R any] struct {
 // failures (Ready panics) into the workflow's error.
 func wrap[P, R any](pipelineId id.PipelineId, fn func(Context, P) (R, error)) func(workflow.Context, P) (R, error) {
 	return func(wctx workflow.Context, params P) (result R, err error) {
+		wctx = newExecutionContext(wctx)
 		// The describe query answers while the run executes AND after it
 		// closed — that is how `get run/x` reads a finished run through
 		// the same door as every other record.

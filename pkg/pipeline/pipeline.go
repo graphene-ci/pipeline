@@ -14,6 +14,7 @@ import (
 	"os"
 	"time"
 
+	enumspb "go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
@@ -89,11 +90,22 @@ func ensureCtx(ctx workflow.Context) workflow.Context {
 	})
 }
 
+// dispatchStartTimeout bounds how long a call that is not preceded by an
+// ensure may wait to be started. An executor that is alive starts its
+// calls at once; one that went away — the machine rebooted, its container
+// was lost — leaves the call waiting, and Temporal does not retry a start
+// that timed out. DispatchOnAgent does: the call never ran, so it is
+// safely made again behind a fresh ensure.
+const dispatchStartTimeout = time.Minute
+
 // DispatchOnAgent runs a named activity inside the per-(agent × run)
-// container: the first touch of an agent by the run brings the container
-// up (an idempotent server call precedes the activity), exposed as one
-// future so independent agents converge in parallel. Library-author
-// surface — user code goes through pkg/activity.
+// container, exposed as one future so independent agents converge in
+// parallel. The first call of an execution on an agent brings the
+// container up: an idempotent server call precedes the activity. The
+// calls after it go straight to the machine, until one of them is not
+// started in time: then the machine is brought up again and the call is
+// made once more. Library-author surface — user code goes through
+// pkg/activity.
 func DispatchOnAgent(ctx Context, agentId id.AgentId, actOpts workflow.ActivityOptions, name string, args ...any) workflow.Future {
 	if ctx.Recording() {
 		// Callers check Recording() and register instead of dispatching;
@@ -103,22 +115,103 @@ func DispatchOnAgent(ctx Context, agentId id.AgentId, actOpts workflow.ActivityO
 	if actOpts.TaskQueue == "" {
 		actOpts.TaskQueue = wire.AgentRunQueue(agentId, ctx.RunId())
 	}
-	image := workerImage(ctx)
+	ex := executionOf(ctx.Context)
+	brought := ex != nil && ex.ensured[agentId]
+	if brought && actOpts.ScheduleToStartTimeout == 0 {
+		actOpts.ScheduleToStartTimeout = dispatchStartTimeout
+	}
+	runId := ctx.RunId()
 	fut, set := workflow.NewFuture(ctx)
 	workflow.Go(ctx, func(gctx workflow.Context) {
-		req := wire.EnsureContainerRequest{AgentId: agentId, RunId: ctx.RunId(), Image: image}
-		if err := workflow.ExecuteActivity(ensureCtx(activitysource.WithPosition(gctx, activitysource.Position{})), wire.EnsureContainerActivity, req).Get(gctx, nil); err != nil {
-			set.SetError(err)
+		call := func() workflow.Future {
+			return workflow.ExecuteActivity(workflow.WithActivityOptions(gctx, actOpts), name, args...)
+		}
+		if !brought {
+			if err := ensureMachine(gctx, ex, agentId, runId); err != nil {
+				set.SetError(err)
+				return
+			}
+			set.Chain(call())
 			return
 		}
-		set.Chain(workflow.ExecuteActivity(workflow.WithActivityOptions(gctx, actOpts), name, args...))
+		// The machine was brought up earlier in this execution. The call's
+		// outcome is looked at before the call is handed on — a nil
+		// pointer asks for the outcome alone, the value is not decoded
+		// here. A start that timed out is the executor gone: the call is
+		// made again behind a fresh ensure — it never ran, so nothing
+		// runs twice.
+		made := call()
+		err := made.Get(gctx, nil)
+		var timeout *temporal.TimeoutError
+		switch {
+		case err == nil:
+			set.Chain(made)
+		case !errors.As(err, &timeout) || timeout.TimeoutType() != enumspb.TIMEOUT_TYPE_SCHEDULE_TO_START:
+			set.SetError(err)
+		default:
+			ex.ensured[agentId] = false
+			if err := ensureMachine(gctx, ex, agentId, runId); err != nil {
+				set.SetError(err)
+				return
+			}
+			set.Chain(call())
+		}
 	})
 	return fut
 }
 
-// workerImage reads the run's own image ref through a side effect:
-// recorded in history once, stable across replays.
-func workerImage(ctx Context) string {
+// ensureMachine brings a machine's executor up for this run and waits
+// until it polls; an execution remembers the machine from then on.
+func ensureMachine(ctx workflow.Context, ex *execution, agentId id.AgentId, runId id.RunId) error {
+	req := wire.EnsureContainerRequest{AgentId: agentId, RunId: runId, Image: workerImage(ctx, ex)}
+	if err := workflow.ExecuteActivity(ensureCtx(activitysource.WithPosition(ctx, activitysource.Position{})), wire.EnsureContainerActivity, req).Get(ctx, nil); err != nil {
+		return err
+	}
+	if ex != nil {
+		ex.ensured[agentId] = true
+	}
+	return nil
+}
+
+// executionKey carries a run's memory of its dispatches through every
+// context derived from the root the workflow wrapper hands to the
+// pipeline.
+type executionKey struct{}
+
+// execution is that memory: which machines the run brought up, and its
+// own image. Workflow coroutines run one at a time, so it needs no lock.
+type execution struct {
+	imageRead bool
+	image     string
+	ensured   map[id.AgentId]bool
+}
+
+// newExecutionContext attaches the memory to the workflow's root context.
+func newExecutionContext(ctx workflow.Context) workflow.Context {
+	return workflow.WithValue(ctx, executionKey{}, &execution{ensured: map[id.AgentId]bool{}})
+}
+
+func executionOf(ctx workflow.Context) *execution {
+	ex, _ := ctx.Value(executionKey{}).(*execution)
+	return ex
+}
+
+// workerImage is the run's own image ref, for the machine's executor: an
+// execution reads it through a side effect once and remembers it; without
+// one it is read on every call. Recorded in history, stable across
+// replays.
+func workerImage(ctx workflow.Context, ex *execution) string {
+	if ex == nil {
+		return imageOf(ctx)
+	}
+	if !ex.imageRead {
+		ex.imageRead = true
+		ex.image = imageOf(ctx)
+	}
+	return ex.image
+}
+
+func imageOf(ctx workflow.Context) string {
 	var image string
 	if err := workflow.SideEffect(ctx, func(workflow.Context) any {
 		return os.Getenv(wire.EnvImage)
