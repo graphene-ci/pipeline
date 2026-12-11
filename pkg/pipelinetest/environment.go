@@ -100,6 +100,8 @@ type Call struct {
 	Canceled bool
 }
 
+const testTimeout = 10 * time.Second
+
 // Install attaches the simulator and production cleanup interceptor. Supply any
 // other worker options here; the harness preserves their interceptors.
 func Install(t TestingT, env *testsuite.TestWorkflowEnvironment, options ...worker.Options) *World {
@@ -115,9 +117,12 @@ func Install(t TestingT, env *testsuite.TestWorkflowEnvironment, options ...work
 	if len(options) == 1 {
 		opts = options[0]
 	}
+	if opts.DeadlockDetectionTimeout == 0 {
+		opts.DeadlockDetectionTimeout = testTimeout
+	}
 	opts.Interceptors = append(opts.Interceptors, pipeline.RunInterceptor(), &simulation{world: w})
 	env.SetWorkerOptions(opts)
-	env.SetTestTimeout(10 * time.Second)
+	env.SetTestTimeout(testTimeout)
 	w.installCore()
 	return w
 }

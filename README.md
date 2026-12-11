@@ -92,6 +92,11 @@ make build
 activities требуют явных подмен; инфраструктура не запускается. Руководство и
 границы модели: [локальные тесты](https://graphene-ci.github.io/docs/sdk/testing).
 
+В `pipelinetest.Install` детектор блокировки по умолчанию даёт шагу workflow
+10 секунд реального времени без передачи управления. Виртуальные таймеры
+этот бюджет не расходуют. Ненулевой `worker.Options.DeadlockDetectionTimeout`
+переопределяет только порог детектора; настройки рабочих воркеров не меняются.
+
 `make test` включает тесты readiness, capability selection, cleanup, TTL,
 отмены, retry и at-most-once. Для проверки конкурентного исполнения:
 

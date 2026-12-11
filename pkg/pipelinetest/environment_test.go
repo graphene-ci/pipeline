@@ -3,6 +3,7 @@ package pipelinetest_test
 import (
 	"context"
 	"errors"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	enums "go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
+	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
 
 	pa "github.com/graphene-ci/pipeline/pkg/activity"
@@ -26,6 +28,68 @@ func newWorld(t *testing.T) *pipelinetest.World {
 	t.Helper()
 	var suite testsuite.WorkflowTestSuite
 	return pipelinetest.Install(t, suite.NewTestWorkflowEnvironment())
+}
+
+// Virtual timers yield immediately. A deliberately slow wall-clock turn after
+// the timer exercises the real SDK watchdog rather than the virtual clock.
+func TestInstallAllowsSlowTurn(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		opts []worker.Options
+	}{
+		{"no options", nil},
+		{"zero detector timeout", []worker.Options{{}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var suite testsuite.WorkflowTestSuite
+			w := pipelinetest.Install(t, suite.NewTestWorkflowEnvironment(), tc.opts...)
+			w.Env.ExecuteWorkflow(func(ctx workflow.Context) error {
+				if err := workflow.Sleep(ctx, time.Hour); err != nil {
+					return err
+				}
+				time.Sleep(1200 * time.Millisecond)
+				return nil
+			})
+			require.NoError(t, w.Env.GetWorkflowError())
+		})
+	}
+}
+
+func TestInstallDetectsBlockedTurn(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		opts []worker.Options
+		want time.Duration
+	}{
+		{"default", nil, 10 * time.Second},
+		{"explicit timeout", []worker.Options{{DeadlockDetectionTimeout: 100 * time.Millisecond}}, 100 * time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var suite testsuite.WorkflowTestSuite
+			w := pipelinetest.Install(t, suite.NewTestWorkflowEnvironment(), tc.opts...)
+			release, stopped := make(chan struct{}), make(chan struct{})
+			w.Env.ExecuteWorkflow(func(workflow.Context) error {
+				defer close(stopped)
+				select { // a native wait never yields to Temporal
+				case <-release:
+				case <-time.After(30 * time.Second):
+					return errors.New("watchdog did not fire")
+				}
+				runtime.Goexit() // do not resume the failed workflow
+				return nil
+			})
+			close(release)
+			<-stopped
+			var failure *temporal.PanicError
+			require.ErrorAs(t, w.Env.GetWorkflowError(), &failure)
+			require.ErrorContains(t, failure, "[TMPRL1101]")
+			require.ErrorContains(t, failure, "over "+tc.want.String())
+		})
+	}
 }
 
 func dangerous(context.Context, string) (string, error) { panic("production activity body executed") }

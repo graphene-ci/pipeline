@@ -160,7 +160,7 @@ func serve[P, R any](pipelineId id.PipelineId, fn func(Context, P) (R, error), o
 		return fmt.Errorf("%s: %w", wire.EnvRunId, err)
 	}
 
-	copts := client.Options{HostPort: os.Getenv(wire.EnvAddress)}
+	copts := client.Options{HostPort: os.Getenv(wire.EnvAddress), Logger: sdkLogger()}
 	// The namespace is the run's isolation unit, symmetric to Temporal's.
 	if namespace := os.Getenv(wire.EnvNamespace); namespace != "" {
 		copts.Namespace = namespace
