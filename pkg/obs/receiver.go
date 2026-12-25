@@ -23,6 +23,8 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
+
+	"github.com/graphene-ci/pipeline/pkg/wire"
 )
 
 // A workload container — the tool a pipeline runs, stroppy, a test suite —
@@ -149,7 +151,9 @@ func (r *Receiver) outbound(ctx context.Context) context.Context {
 }
 
 // stamp writes the correlation attributes over whatever the tool said:
-// the executor knows whose telemetry this is, the tool does not.
+// the executor knows whose telemetry this is, the tool does not. The
+// machine's labels are the record's in the same way: a tool cannot give
+// its machine a role.
 func (r *Receiver) stamp(res *resourcepb.Resource) *resourcepb.Resource {
 	if res == nil {
 		res = &resourcepb.Resource{}
@@ -162,18 +166,25 @@ func (r *Receiver) stamp(res *resourcepb.Resource) *resourcepb.Resource {
 	}
 	kept := make([]*commonpb.KeyValue, 0, len(res.GetAttributes())+len(stamped))
 	for _, kv := range res.GetAttributes() {
-		if _, ours := stamped[kv.GetKey()]; ours || kv.GetKey() == AttrEntity {
+		if _, ours := stamped[kv.GetKey()]; ours || kv.GetKey() == AttrEntity || strings.HasPrefix(kv.GetKey(), wire.TelemetryLabelPrefix) {
 			continue
 		}
 		kept = append(kept, kv)
 	}
 	for _, key := range []string{AttrNamespace, AttrRun, AttrAgent, AttrRole} {
 		if v, ok := stamped[key]; ok {
-			kept = append(kept, &commonpb.KeyValue{Key: key, Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: v}}})
+			kept = append(kept, stringAttr(key, v))
 		}
+	}
+	for _, key := range r.cfg.labelKeys() {
+		kept = append(kept, stringAttr(wire.TelemetryLabelPrefix+key, r.cfg.Labels[key]))
 	}
 	res.Attributes = kept
 	return res
+}
+
+func stringAttr(key, value string) *commonpb.KeyValue {
+	return &commonpb.KeyValue{Key: key, Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: value}}}
 }
 
 type traceIntake struct {

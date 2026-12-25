@@ -165,6 +165,45 @@ func ValidateUserLabels(labels map[string]string) error {
 	return nil
 }
 
+// TelemetryLabelPrefix is where an agent's own labels ride on telemetry:
+// label "role" is the resource attribute "graphene.label.role" of every
+// signal of that machine.
+const TelemetryLabelPrefix = "graphene.label."
+
+// UserLabels is a record's labels without the system's: what whoever
+// declared it said about it.
+func UserLabels(labels map[string]string) map[string]string {
+	out := make(map[string]string, len(labels))
+	for k, v := range labels {
+		if !strings.HasPrefix(k, LabelPrefixSystem) {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// EncodeAgentLabels renders an agent's labels for EnvAgentLabels: its
+// user labels as one JSON object, "" when there are none.
+func EncodeAgentLabels(labels map[string]string) string {
+	user := UserLabels(labels)
+	if len(user) == 0 {
+		return ""
+	}
+	raw, _ := json.Marshal(user) //nolint:errchkjson // a map of strings always encodes
+	return string(raw)
+}
+
+// ParseAgentLabels reads EnvAgentLabels back. A value that is not a JSON
+// object of strings gives no labels: they describe the machine's
+// telemetry, and a worker does not fail over a description.
+func ParseAgentLabels(raw string) map[string]string {
+	var labels map[string]string
+	if json.Unmarshal([]byte(raw), &labels) != nil {
+		return nil
+	}
+	return UserLabels(labels)
+}
+
 // AgentSelector picks agents by record labels and capability needs.
 type AgentSelector struct {
 	Labels map[string]string `json:"labels,omitempty"`
@@ -227,6 +266,9 @@ const (
 	// EnvAgentId is set for the machine role: the machine this
 	// container runs on.
 	EnvAgentId = "GRAPHENE_AGENT_ID"
+	// EnvAgentLabels is the labels of that machine's record, for its
+	// telemetry (EncodeAgentLabels); set for the machine role.
+	EnvAgentLabels = "GRAPHENE_AGENT_LABELS"
 	// EnvImage is the worker's own image ref — handed to agents when the
 	// run first touches a machine, so the container matches the run's
 	// version.

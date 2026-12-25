@@ -3,7 +3,9 @@ package obs
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
+	"slices"
 	"strconv"
 	"time"
 
@@ -35,6 +37,9 @@ type Config struct {
 	RunId     string
 	AgentId   string
 	Role      string
+	// Labels are the machine's own labels: each rides on every signal as
+	// graphene.label.<key>.
+	Labels map[string]string
 }
 
 // FromEnv builds the Config from the worker wiring environment.
@@ -48,8 +53,13 @@ func FromEnv() Config {
 		RunId:     os.Getenv(wire.EnvRunId),
 		AgentId:   os.Getenv(wire.EnvAgentId),
 		Role:      os.Getenv(wire.EnvRole),
+		Labels:    wire.ParseAgentLabels(os.Getenv(wire.EnvAgentLabels)),
 	}
 }
+
+// labelKeys are the attribute keys of the machine's labels, in a fixed
+// order.
+func (c Config) labelKeys() []string { return slices.Sorted(maps.Keys(c.Labels)) }
 
 // Setup installs the global providers: traces, metrics, logs over OTLP
 // gRPC at the door, resource attributes carrying the graphene
@@ -67,6 +77,9 @@ func Setup(ctx context.Context, cfg Config) (func(context.Context) error, error)
 	}
 	if cfg.AgentId != "" {
 		attrs = append(attrs, attribute.String(AttrAgent, cfg.AgentId))
+	}
+	for _, key := range cfg.labelKeys() {
+		attrs = append(attrs, attribute.String(wire.TelemetryLabelPrefix+key, cfg.Labels[key]))
 	}
 	res, err := resource.Merge(resource.Default(), resource.NewSchemaless(attrs...))
 	if err != nil {
