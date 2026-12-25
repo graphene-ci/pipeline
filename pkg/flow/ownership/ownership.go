@@ -7,11 +7,15 @@
 package ownership
 
 import (
+	"encoding/json"
 	"fmt"
 	"time"
 
 	"github.com/graphene-ci/temporal-entity/pkg/entdefine"
 	entity "github.com/graphene-ci/temporal-entity/pkg/entity"
+	commonpb "go.temporal.io/api/common/v1"
+	workflowpb "go.temporal.io/api/workflow/v1"
+	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
@@ -166,12 +170,43 @@ func upsert(ctx workflow.Context, st *State) {
 	}
 	// The edges ride along: a topology is drawn from a listing, and the
 	// deleted records of a finished run have no other way to tell theirs.
-	if len(st.Flows) > 0 {
-		attrs = append(attrs, wire.SearchAttrFlows.ValueSet(MirrorFlows(st.Flows)))
+	// They grow with the record's peers and the attribute has a hard
+	// limit, so a list past it rides in the memo instead. A list that fits
+	// stays where it was: histories of records already running replay, and
+	// none of them holds a longer one — Temporal ended those at birth.
+	keywords := MirrorFlows(st.Flows)
+	fits := flowsFit(keywords)
+	if len(keywords) > 0 && fits {
+		attrs = append(attrs, wire.SearchAttrFlows.ValueSet(keywords))
 	} else {
 		attrs = append(attrs, wire.SearchAttrFlows.ValueUnset())
 	}
 	// Visibility is a mirror, not the record: an installation without
 	// the custom attributes still works, only listing degrades.
 	_ = workflow.UpsertTypedSearchAttributes(ctx, attrs...)
+	if !fits {
+		_ = workflow.UpsertMemo(ctx, map[string]any{wire.MemoFlows: keywords})
+	}
+}
+
+// flowsFit says whether the keywords fit one search attribute, counted as
+// Temporal counts: the JSON of the list.
+func flowsFit(keywords []string) bool {
+	raw, err := json.Marshal(keywords)
+	return err == nil && len(raw) <= wire.MaxSearchAttributeBytes
+}
+
+// ListedFlows reads a record's edges off its row in a listing: the search
+// attribute, or the memo when they did not fit it.
+func ListedFlows(row *workflowpb.WorkflowExecutionInfo) []Flow {
+	for _, payload := range []*commonpb.Payload{
+		row.GetSearchAttributes().GetIndexedFields()[wire.SearchAttrFlows.GetName()],
+		row.GetMemo().GetFields()[wire.MemoFlows],
+	} {
+		var keywords []string
+		if payload != nil && converter.GetDefaultDataConverter().FromPayload(payload, &keywords) == nil && len(keywords) > 0 {
+			return FlowsFromMirror(keywords)
+		}
+	}
+	return nil
 }

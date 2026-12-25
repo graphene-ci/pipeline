@@ -301,6 +301,17 @@ var (
 	SearchAttrFlows = temporal.NewSearchAttributeKeyKeywordList("EntityFlows")
 )
 
+// MemoFlows is the memo field that carries a record's edges when they do
+// not fit SearchAttrFlows. Nothing selects records by an edge, a listing
+// only reads them — and it returns the memo with every row, a closed
+// record's included.
+const MemoFlows = "EntityFlows"
+
+// MaxSearchAttributeBytes is Temporal's default limit on one search
+// attribute's value, counted over its JSON. A workflow that upserts a
+// larger one is not refused: the server terminates it.
+const MaxSearchAttributeBytes = 2048
+
 // flowSep separates the fields of an encoded flow. None of them may
 // carry it: a ref, a protocol and a port cannot, a label is cut at it.
 const flowSep = "|"
