@@ -2,6 +2,7 @@ package obs
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -62,7 +63,10 @@ func setSink(exp sdkmetric.Exporter, res *resource.Resource) {
 }
 
 // Ship exports readings with their own time and kind, stamped with the
-// context's correlation like every other signal. Without a configured
+// entity the context works on. Not with the activity: a reading is about
+// its subject, and a label of who took it starts a new series each time
+// somebody else does — the last scrape of a stopping container, another
+// attempt — doubling what the store indexes for one point. Without a configured
 // endpoint it is a no-op, like the rest of the package.
 func Ship(ctx context.Context, series ...Series) error {
 	sink.Lock()
@@ -71,7 +75,9 @@ func Ship(ctx context.Context, series ...Series) error {
 	if exp == nil || len(series) == 0 {
 		return nil
 	}
-	stamp := ctxAttrs(ctx)
+	stamp := slices.DeleteFunc(ctxAttrs(ctx), func(kv attribute.KeyValue) bool {
+		return kv.Key == AttrActivity || kv.Key == AttrAttempt
+	})
 	metrics := make([]metricdata.Metrics, 0, len(series))
 	for _, s := range series {
 		if len(s.Points) == 0 {

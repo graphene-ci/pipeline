@@ -10,6 +10,8 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"go.opentelemetry.io/otel/sdk/resource"
+	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/testsuite"
 )
 
 type captureExporter struct{ got []*metricdata.ResourceMetrics }
@@ -68,4 +70,32 @@ func TestShipKeepsTimeKindAndLabels(t *testing.T) {
 	setSink(nil, nil)
 	require.NoError(t, Ship(ctx, Series{Name: "x", Kind: GaugeSeries, Points: []Sample{{At: t0, Value: 1}}}), "no endpoint: silence")
 	require.Len(t, exp.got, 1)
+}
+
+// A reading is about its subject, whoever took it: the same series from a
+// loop outside any activity, from an activity, and from another one.
+func TestShipNamesTheSubjectNotTheReader(t *testing.T) {
+	exp := &captureExporter{}
+	setSink(exp, resource.NewSchemaless(attribute.String("service.name", "t")))
+	defer setSink(nil, nil)
+	read := func(ctx context.Context) error {
+		return Ship(WithEntity(ctx, "docker/pg-exporter"), Series{Name: "pg_up", Kind: GaugeSeries, Points: []Sample{{At: time.Now(), Value: 1, Attrs: []KV{Str("db", "x")}}}})
+	}
+	require.NoError(t, read(context.Background()))
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestActivityEnvironment()
+	for _, name := range []string{"docker.container.observe", "docker.container.drain"} {
+		env.RegisterActivityWithOptions(read, activity.RegisterOptions{Name: name})
+		_, err := env.ExecuteActivity(name)
+		require.NoError(t, err)
+	}
+	require.Len(t, exp.got, 3)
+	for _, rm := range exp.got {
+		gauge, ok := rm.ScopeMetrics[0].Metrics[0].Data.(metricdata.Gauge[float64])
+		require.True(t, ok)
+		set := gauge.DataPoints[0].Attributes
+		// The namespace is the resource's as well: one label in the store.
+		set, _ = set.Filter(func(kv attribute.KeyValue) bool { return kv.Key != AttrNamespace })
+		require.Equal(t, attribute.NewSet(attribute.String(AttrEntity, "docker/pg-exporter"), attribute.String("db", "x")), set)
+	}
 }
