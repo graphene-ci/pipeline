@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"time"
 
-	temporalotel "go.temporal.io/sdk/contrib/opentelemetry"
 	"google.golang.org/protobuf/encoding/protojson"
 
 	"go.temporal.io/sdk/activity"
@@ -185,7 +184,7 @@ func serve[P, R any](pipelineId id.PipelineId, fn func(Context, P) (R, error), o
 		defer cancel()
 		_ = shutdownObs(flushCtx)
 	}()
-	tracing, err := temporalotel.NewTracingInterceptor(temporalotel.TracerOptions{})
+	tracing, err := obs.Tracing(string(pipelineId))
 	if err != nil {
 		return fmt.Errorf("tracing interceptor: %w", err)
 	}
